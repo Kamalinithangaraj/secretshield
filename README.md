@@ -29,7 +29,7 @@ SecretShield combines its custom detection rules with Gitleaks for additional de
 
 ### 2. Local Git Pre-commit Protection
 
-SecretShield automatically scans staged changes before every Git commit.
+SecretShield automatically scans staged changes before every Git commit in repositories where its pre-commit hook is installed. The hook must be installed separately in each Git repository you want to protect.
 
 **Install:**
 
