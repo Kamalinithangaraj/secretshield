@@ -73,6 +73,7 @@ def initialize_database():
                     line INTEGER NOT NULL,
                     secret_type TEXT NOT NULL,
                     risk TEXT NOT NULL,
+                    confidence TEXT NOT NULL DEFAULT 'medium',
                     masked_value TEXT NOT NULL,
                     message TEXT NOT NULL,
                     status TEXT NOT NULL DEFAULT 'open',
@@ -109,6 +110,7 @@ def initialize_database():
                     line INTEGER NOT NULL,
                     secret_type TEXT NOT NULL,
                     risk TEXT NOT NULL,
+                    confidence TEXT NOT NULL DEFAULT 'medium',
                     masked_value TEXT NOT NULL,
                     message TEXT NOT NULL,
                     status TEXT NOT NULL DEFAULT 'open',
@@ -129,6 +131,7 @@ def initialize_database():
 
         migrations = {
             "fingerprint": "ALTER TABLE findings ADD COLUMN fingerprint TEXT",
+            "confidence": "ALTER TABLE findings ADD COLUMN confidence TEXT NOT NULL DEFAULT 'medium'",
             "verification_status": (
                 "ALTER TABLE findings ADD COLUMN "
                 "verification_status TEXT NOT NULL DEFAULT 'not_requested'"
@@ -161,12 +164,14 @@ def initialize_database():
         )
 
 
+
 def save_findings(
     repository: str,
     github_user_id: int,
     findings: list,
 ) -> None:
-    """Save findings without duplicates or resetting fixed status."""
+    """Save findings and reopen them when detected again."""
+
     with get_connection() as connection:
         for finding in findings:
             _execute(
@@ -174,10 +179,10 @@ def save_findings(
                 """
                 INSERT INTO findings (
                     repository, file, line, secret_type,
-                    risk, masked_value, message, github_user_id,
+                    risk, confidence, masked_value, message, github_user_id,
                     fingerprint
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT (
                     github_user_id,
                     repository,
@@ -188,7 +193,12 @@ def save_findings(
                 )
                 DO UPDATE SET
                     risk = excluded.risk,
+                    confidence = excluded.confidence,
                     message = excluded.message,
+                    status = 'open',
+                    verification_status = 'not_requested',
+                    verified_at = NULL,
+                    verification_message = NULL,
                     fingerprint = COALESCE(
                         excluded.fingerprint,
                         findings.fingerprint
@@ -200,12 +210,41 @@ def save_findings(
                     finding.line,
                     finding.secret_type,
                     finding.risk,
+                    getattr(finding, "confidence", "medium"),
                     finding.masked_value,
                     finding.message,
                     github_user_id,
                     finding.fingerprint,
                 ),
             )
+
+            _execute(
+                connection,
+                """
+                UPDATE findings
+                SET
+                    status = 'open',
+                    verification_status = 'not_requested',
+                    verified_at = NULL,
+                    verification_message = NULL
+                WHERE
+                    github_user_id = ?
+                    AND repository = ?
+                    AND file = ?
+                    AND line = ?
+                    AND secret_type = ?
+                    AND masked_value = ?
+                """,
+                (
+                    github_user_id,
+                    repository,
+                    finding.file,
+                    finding.line,
+                    finding.secret_type,
+                    finding.masked_value,
+                ),
+            )
+
 
 
 def get_findings(
@@ -219,7 +258,7 @@ def get_findings(
                 connection,
                 """
                 SELECT id, repository, file, line, secret_type,
-                       risk, masked_value, message, status,
+                       risk, confidence, masked_value, message, status,
                        created_at, github_user_id, verification_status,
                        verified_at, verification_message
                 FROM findings
@@ -233,9 +272,9 @@ def get_findings(
                 connection,
                 """
                 SELECT id, repository, file, line, secret_type,
-                       risk, masked_value, message, status,
-                       created_at, github_user_id, verification_status,
-                       verified_at, verification_message
+                risk, confidence, masked_value, message, status,
+                created_at, github_user_id, verification_status,
+                verified_at, verification_message
                 FROM findings
                 WHERE github_user_id = ?
                 ORDER BY created_at DESC
@@ -260,10 +299,25 @@ def update_finding_status(
             connection,
             """
             UPDATE findings
-            SET status = ?
+            SET
+                status = ?,
+                verification_status = ?,
+                verified_at = NULL,
+                verification_message = ?
             WHERE id = ? AND github_user_id = ?
             """,
-            (status, finding_id, github_user_id),
+            (
+                status,
+                "manual" if status == "fixed" else "not_requested",
+                (
+                    "Manually marked fixed by developer; "
+                    "not independently verified."
+                    if status == "fixed"
+                    else None
+                ),
+                finding_id,
+                github_user_id,
+            ),
         )
 
     return cursor.rowcount > 0
@@ -278,7 +332,7 @@ def get_finding_for_verification(
         row = _execute(
             connection,
             """
-            SELECT id, repository, secret_type, fingerprint,
+            SELECT id, repository, file, secret_type, fingerprint,
                    status, verification_status
             FROM findings
             WHERE id = ? AND github_user_id = ?

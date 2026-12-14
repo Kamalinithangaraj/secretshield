@@ -331,6 +331,7 @@
                         <th>Line</th>
                         <th>Secret Type</th>
                         <th>Risk</th>
+                        <th>Confidence</th>
                         <th>Masked Value</th>
                         <th>Status</th>
                         <th>Action</th>
@@ -339,7 +340,7 @@
 
                 <tbody id="findingsBody">
                     <tr>
-                        <td colspan="7">No findings loaded yet.</td>
+                        <td colspan="8">No findings loaded yet.</td>
                     </tr>
                 </tbody>
             </table>
@@ -357,9 +358,9 @@
             Recommended Actions
         </h3>
 
-        <ol class="remediation-list" id="remediationSteps">
-            <li>Scan a repository to discover potential exposed secrets.</li>
-        </ol>
+        <div class="remediation-list" id="remediationSteps">
+            Scan a repository to discover potential exposed secrets.
+        </div>
     </section>
 
 </main>
@@ -449,7 +450,7 @@
             if (findings.length === 0) {
                 const row = tbody.insertRow();
                 const cell = row.insertCell();
-                cell.colSpan = 7;
+                cell.colSpan = 8;
                 cell.textContent = "No findings detected.";
                 return;
             }
@@ -462,12 +463,19 @@
                     finding.line,
                     finding.secret_type,
                     finding.risk,
+                    finding.confidence === "not_applicable"
+                        ? "N/A"
+                        : (finding.confidence || "Medium"),
                     finding.masked_value
-                ].forEach(value => {
+                ].forEach((value, index) => {
                     const cell = row.insertCell();
                     cell.textContent = value;
-                });
 
+                    if (index === 3) {
+                        cell.className = "risk " +
+                            String(finding.risk || "").toLowerCase();
+                    }
+                });
                 const statusCell = row.insertCell();
                 const status = document.createElement("span");
 
@@ -498,49 +506,52 @@
 
                 const actionCell = row.insertCell();
 
-                const action = document.createElement("button");
-                action.textContent =
-                    finding.status === "open"
-                        ? "Request Verification"
-                        : "Reopen";
-
-                action.addEventListener("click", async () => {
+                
+                async function performFindingAction(actionType) {
                     try {
-                        let update;
+                        let response;
 
-                        if (finding.status === "open") {
-                            update = await fetch(
+                        if (actionType === "verify") {
+                            response = await fetch(
                                 `/findings/${finding.id}/verify`,
                                 { method: "POST" }
                             );
                         } else {
-                            update = await fetch(
+                            response = await fetch(
                                 `/findings/${finding.id}/status`,
                                 {
                                     method: "PATCH",
                                     headers: {
                                         "Content-Type": "application/json"
                                     },
-                                    body: JSON.stringify({ status: "open" })
+                                    body: JSON.stringify({
+                                        status: actionType
+                                    })
                                 }
                             );
                         }
 
-                        const result = await update.json().catch(() => ({}));
+                        const result = await response.json().catch(() => ({}));
 
-                        if (!update.ok) {
+                        if (!response.ok) {
                             alert(
                                 result.detail ||
-                                "Could not update or verify this finding."
+                                "Could not update this finding."
                             );
                             return;
                         }
 
-                        if (finding.status === "open") {
+                        if (actionType === "verify") {
                             alert(
                                 result.message ||
                                 "Verification result: " +
                                 (result.verification_status || "unknown")
+                            );
+                        } else {
+                            alert(
+                                actionType === "fixed"
+                                    ? "Finding manually marked as fixed. It has not been independently verified."
+                                    : "Finding reopened."
                             );
                         }
 
@@ -549,7 +560,29 @@
                     } catch (error) {
                         alert("Request failed: " + error.message);
                     }
-                });
+                }
+
+                function createActionButton(label, actionType) {
+                    const button = document.createElement("button");
+                    button.textContent = label;
+                    button.type = "button";
+                    button.style.marginRight = "6px";
+                    button.addEventListener("click", () => {
+                        performFindingAction(actionType);
+                    });
+                    actionCell.appendChild(button);
+                }
+
+                if (finding.status === "open") {
+                    createActionButton("Mark Fixed", "fixed");
+                    createActionButton("Request Verification", "verify");
+                } else {
+                    createActionButton("Reopen", "open");
+
+                    if (finding.verification_status === "manual") {
+                        createActionButton("Request Verification", "verify");
+                    }
+                }
 
 
                 const remediationButton = document.createElement("button");
@@ -562,7 +595,7 @@
                     loadRemediation(finding.secret_type);
                 });
 
-                actionCell.appendChild(action);
+                
                 actionCell.appendChild(remediationButton);
             });
 
@@ -602,17 +635,20 @@
             ];
 
             sections.forEach(section => {
-                const heading = document.createElement("li");
+                const heading = document.createElement("h4");
                 heading.textContent = section.title;
-                heading.style.fontWeight = "bold";
                 steps.appendChild(heading);
 
+                const list = document.createElement("ul");
+
                 section.items.forEach(item => {
-                    const li = document.createElement("li");
-                    li.textContent = item;
-                    steps.appendChild(li);
+                const li = document.createElement("li");
+                li.textContent = item;
+                list.appendChild(li);
                 });
-            });
+
+                steps.appendChild(list);
+        });
 
         } catch (error) {
             reminder.textContent = error.message;
@@ -639,12 +675,51 @@
 
             const data = await response.json();
 
+            
             if (!response.ok) {
-                throw new Error(data.detail || "Repository scan failed.");
+                let errorMessage = "Could not retrieve repositories.";
+
+                try {
+                    const errorData = await response.json();
+                    errorMessage = errorData.detail || errorMessage;
+                } catch {
+                    // Keep the default message if the response is not JSON.
+                }
+
+                throw new Error(errorMessage);
             }
 
-            scanMessage.textContent =
-                data.message + " Findings detected: " + data.findings_count;
+            
+              const warnings = Array.isArray(data.warnings)
+                  ? data.warnings
+                  : [];
+
+              scanMessage.replaceChildren();
+
+              const resultMessage = document.createElement("p");
+              resultMessage.textContent =
+                  data.message + " Findings detected: " + data.findings_count;
+
+              scanMessage.appendChild(resultMessage);
+
+              if (warnings.length > 0) {
+                  const warningHeading = document.createElement("strong");
+                  warningHeading.textContent =
+                      "Scan warnings (" + warnings.length + "):";
+
+                  scanMessage.appendChild(warningHeading);
+
+                  const warningList = document.createElement("ul");
+
+                  warnings.forEach(warning => {
+                      const item = document.createElement("li");
+                      item.textContent = warning;
+                      warningList.appendChild(item);
+                  });
+
+                  scanMessage.appendChild(warningList);
+              }
+
 
             await loadFindings();
 

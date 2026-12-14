@@ -1,7 +1,5 @@
 ﻿from types import SimpleNamespace
-
 import pytest
-
 from secretshield import storage
 
 
@@ -29,8 +27,10 @@ def test_fingerprint_is_stored_but_not_returned(test_db):
     storage.save_findings(
         "owner/repo", 101, [make_finding()]
     )
+    
 
     results = storage.get_findings(101)
+    # print("AFTER RESCAN:", results)
 
     assert len(results) == 1
     assert "fingerprint" not in results[0]
@@ -43,22 +43,31 @@ def test_fingerprint_is_stored_but_not_returned(test_db):
     assert row["fingerprint"] == "dummy-fingerprint"
 
 
-def test_rescan_preserves_fingerprint_and_fixed_status(test_db):
+def test_rescan_reopens_fixed_finding_and_preserves_fingerprint(test_db):
     storage.save_findings(
         "owner/repo", 101, [make_finding()]
     )
 
     finding_id = storage.get_findings(101)[0]["id"]
-    assert storage.update_finding_status(finding_id, 101, "fixed")
+
+    assert storage.record_verification_result(
+        finding_id,
+        101,
+        "verified",
+        "Secret no longer detected.",
+    )
 
     storage.save_findings(
         "owner/repo", 101, [make_finding(fingerprint=None)]
     )
 
     results = storage.get_findings(101)
-
+    
     assert len(results) == 1
-    assert results[0]["status"] == "fixed"
+    assert results[0]["status"] == "open"
+    assert results[0]["verification_status"] == "not_requested"
+    assert results[0]["verified_at"] is None
+    assert results[0]["verification_message"] is None
 
     with storage.get_connection() as connection:
         row = connection.execute(
@@ -73,6 +82,7 @@ def test_findings_are_isolated_by_github_user(test_db):
     storage.save_findings(
         "owner/repo", 101, [make_finding()]
     )
+    
 
     assert len(storage.get_findings(101)) == 1
     assert storage.get_findings(202) == []
@@ -131,3 +141,21 @@ def test_invalid_verification_result_is_rejected(test_db):
         storage.record_verification_result(
             1, 101, "fixed", "Invalid."
         )
+
+def test_rescan_reopens_manually_fixed_finding(test_db):
+    storage.save_findings("owner/repo", 101, [make_finding()])
+
+    finding_id = storage.get_findings(101)[0]["id"]
+
+    assert storage.update_finding_status(
+        finding_id, 101, "fixed"
+    )
+
+    storage.save_findings("owner/repo", 101, [make_finding()])
+
+    finding = storage.get_findings(101)[0]
+
+    assert finding["status"] == "open"
+    assert finding["verification_status"] == "not_requested"
+    assert finding["verified_at"] is None
+    assert finding["verification_message"] is None

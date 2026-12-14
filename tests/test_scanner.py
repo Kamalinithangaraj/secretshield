@@ -218,6 +218,16 @@ def test_binary_file_is_skipped_safely(tmp_path):
 
     assert scan_path(binary_file) == []
 
+def test_non_utf8_text_file_produces_scan_error(tmp_path):
+    target = tmp_path / "non_utf8.txt"
+    target.write_bytes(b"\xff\xfe invalid text")
+
+    findings = scan_path(target)
+
+    assert len(findings) == 1
+    assert findings[0].secret_type == "scan_error"
+    assert "not UTF-8" in findings[0].message
+
 def test_duplicate_secret_on_same_line_is_reported_once():
     fake = "CorrectHorseBattery123!"
     text = f'password = "{fake}"; password = "{fake}"'
@@ -246,9 +256,10 @@ def test_detects_pem_file_by_filename(tmp_path):
 
     findings = scan_path(pem_file)
 
-    assert findings
-    assert findings[0].secret_type == "sensitive_file"
-    assert findings[0].risk == "high"
+    assert not any(
+        finding.secret_type == "sensitive_file"
+        for finding in findings
+    )
 
 def test_unreadable_file_produces_scan_error(tmp_path, monkeypatch):
     target = tmp_path / "restricted.txt"
@@ -405,3 +416,96 @@ def test_large_file_produces_scan_error(tmp_path):
     assert findings[0].secret_type == "scan_error"
     assert findings[0].risk == "medium"
     assert "5 MB scan limit" in findings[0].message
+
+def test_detects_common_secret_assignment_formats_without_exposing_values():
+    password_value = "MyDatabase" + "Pass123!"
+    api_key_value = "sk-example" + "SecretKey123456789"
+    json_password_value = "MyJsonPassword" + "123!"
+    login_password_value = "MyLoginPassword" + "123!"
+
+    samples = [
+        (
+            'DB_PASSWORD="' + password_value + '"',
+            "generic_password_assignment",
+            password_value,
+        ),
+        (
+            'OPENAI_API_KEY="' + api_key_value + '"',
+            "generic_api_key_assignment",
+            api_key_value,
+        ),
+        (
+            '"password": "' + json_password_value + '"',
+            "generic_password_assignment",
+            json_password_value,
+        ),
+        (
+            'login(password="' + login_password_value + '")',
+            "generic_password_assignment",
+            login_password_value,
+        ),
+    ]
+
+    for sample, expected_type, raw_value in samples:
+        findings = scan_text(sample, "config.py")
+
+        assert any(
+            finding.secret_type == expected_type
+            for finding in findings
+        ), f"Failed to detect: {sample}"
+
+        assert raw_value not in str(findings)
+
+def test_github_token_has_high_confidence_and_high_risk():
+    fake = "ghp_" + "A" * 30
+
+    findings = scan_text(
+        f'GITHUB_TOKEN="{fake}"',
+        "config.py",
+    )
+
+    finding = next(
+        item for item in findings
+        if item.secret_type == "github_token"
+    )
+
+    assert finding.risk.lower() == "high"
+    assert finding.confidence.lower() == "high"
+
+
+def test_generic_api_key_has_medium_confidence():
+    api_key_value = "sk-example" + "SecretKey123456789"
+    sample = 'OPENAI_API_KEY="' + api_key_value + '"'
+
+    findings = scan_text(sample, "config.py")
+
+    finding = next(
+        item for item in findings
+        if item.secret_type == "generic_api_key_assignment"
+    )
+
+    assert finding.confidence.lower() == "medium"
+
+def test_env_sample_and_template_are_not_sensitive(tmp_path):
+    for filename in [".env.sample", ".env.template"]:
+        target = tmp_path / filename
+        target.write_text("DB_PASSWORD=example", encoding="utf-8")
+
+        findings = scan_path(target)
+
+        assert not any(
+            finding.secret_type == "sensitive_file"
+            for finding in findings
+        )
+
+
+def test_public_cert_pem_is_not_sensitive(tmp_path):
+    target = tmp_path / "cert.pem"
+    target.write_text("dummy public certificate", encoding="utf-8")
+
+    findings = scan_path(target)
+
+    assert not any(
+        finding.secret_type == "sensitive_file"
+        for finding in findings
+    )

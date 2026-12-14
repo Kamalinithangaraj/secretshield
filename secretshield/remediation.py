@@ -8,10 +8,13 @@ credential revocation, deletion, or Git history rewriting.
 COMMON_STEPS = [
     "Treat the exposed credential as compromised.",
     "Revoke or disable the old credential before removing it from code.",
-    "Create a replacement and store it in environment variables or an approved secret manager.",
+    "Create a replacement credential with only the permissions required and store it securely.",
+    "Update the application's .env file and hosting provider's environment variables with the replacement credential.",
+    "Restart or redeploy the application so it uses the new credential, then confirm that it works.",
     "Review service logs, sign-in history, audit events and billing for suspicious activity.",
     "Remove the exposed value from source code and ensure real .env files are ignored by Git.",
-    "Review Git history cleanup separately. Rewrite history only after explicit approval and coordination with collaborators.",
+    "Remember that removing a secret from the current file does not remove it from previous Git commits. The secret may still be accessible in repository history.",
+    "Review Git history cleanup separately. If the secret exists in previous commits, consider rewriting history after explicit approval and coordination with collaborators.",
     "Enable local commit protection and the provider's secret-detection features.",
 ]
 TYPE_STEPS = {
@@ -31,8 +34,8 @@ TYPE_STEPS = {
         "Review app activity and unexpected messages or API usage.",
     ],
     "google_api_key": [
-        "Restrict the exposed Google API key to only the required APIs and applications.",
-        "Rotate or replace the exposed key using Google Cloud Console.",
+        "Revoke or rotate the exposed Google API key using Google Cloud Console.",
+        "Create a replacement key and restrict it to only the required APIs and applications.",
         "Review Google Cloud API usage, billing and audit logs for suspicious activity.",
         "Avoid embedding unrestricted API keys in public client-side code.",
     ],
@@ -84,6 +87,19 @@ TYPE_STEPS = {
     ],
 }
 
+GITLEAKS_TYPE_STEPS = {
+    "github-pat": TYPE_STEPS["github_token"],
+    "gitlab-pat": TYPE_STEPS["gitlab_token"],
+    "gitlab-user": TYPE_STEPS["gitlab_token"],
+    "slack-user-token": TYPE_STEPS["slack_token"],
+    "slack-bot-token": TYPE_STEPS["slack_token"],
+    "stripe-access-token": TYPE_STEPS["stripe_secret_key"],
+    "aws-access-token": TYPE_STEPS["aws_access_key"],
+    "google-api-key": TYPE_STEPS["google_api_key"],
+    "jwt": TYPE_STEPS["jwt"],
+    "database-url": TYPE_STEPS["database_url"],
+    "generic-api-key": TYPE_STEPS["generic_api_key_assignment"],
+}
 
 def remediation_for(secret_type: str) -> dict[str, list[str] | str]:
     """Return common and type-specific remediation instructions."""
@@ -91,13 +107,17 @@ def remediation_for(secret_type: str) -> dict[str, list[str] | str]:
     normalized_type = secret_type.strip().lower()
 
     if normalized_type.startswith("gitleaks_"):
-        type_specific = [
-            "Identify the credential type and issuing provider from the Gitleaks rule and affected file.",
-            "Revoke or disable the exposed credential with its issuing provider before removing it from code.",
-            "Create a replacement with the minimum required permissions and store it securely.",
-            "Review the provider's audit logs, usage and billing for suspicious activity.",
-            "Remove the exposed value from the affected file and prevent it from being committed again.",
-        ]
+        rule_id = normalized_type.removeprefix("gitleaks_")
+        type_specific = GITLEAKS_TYPE_STEPS.get(
+            rule_id,
+            [
+                "Identify the credential type and issuing provider from the Gitleaks rule and affected file.",
+                "Revoke or disable the exposed credential with its issuing provider before removing it from code.",
+                "Create a replacement with the minimum required permissions and store it securely.",
+                "Review the provider's audit logs, usage and billing for suspicious activity.",
+                "Remove the exposed value from the affected file and prevent it from being committed again.",
+            ],
+        )
     else:
         type_specific = TYPE_STEPS.get(
             normalized_type,

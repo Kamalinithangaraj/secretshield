@@ -280,10 +280,16 @@ def scan_github_repository_endpoint(
 
         full_name = f"{github_username}/{repository_name}"
 
+        actual_findings = [
+            finding
+            for finding in findings
+            if finding.secret_type != "scan_error"
+        ]
+
         storage.save_findings(
             full_name,
             github_user_id,
-            findings,
+            actual_findings,
         )
 
     except RuntimeError as exc:
@@ -299,17 +305,18 @@ def scan_github_repository_endpoint(
 
     return {
         "repository": full_name,
-        "findings_count": len(findings),
+        "findings_count": len(actual_findings),
         "findings": [
             {
                 "file": finding.file,
                 "line": finding.line,
                 "secret_type": finding.secret_type,
                 "risk": finding.risk,
+                "confidence": finding.confidence,
                 "masked_value": finding.masked_value,
                 "message": finding.message,
             }
-            for finding in findings
+            for finding in  actual_findings
         ],
         "warnings": warnings,
         "message": "Repository scan completed.",
@@ -354,19 +361,15 @@ def verify_finding(finding_id: int, request: Request):
             detail="Finding does not belong to your connected GitHub account.",
         )
 
-    if not original["fingerprint"]:
-        storage.record_verification_result(
-            finding_id,
-            github_user_id,
-            "manual_review_required",
-            "This finding cannot be automatically verified. Please review it manually.",
-        )
-        return {
-            "id": finding_id,
-            "status": "open",
-            "verification_status": "manual_review_required",
-            "message": "Manual review is required.",
-        }
+    # Sensitive-file and private-key detections intentionally have no
+    # fingerprint because their contents are never retained. Verify them by
+    # rescanning for the same detection type (and, for sensitive files, path).
+    fingerprintless_verifiable = original["secret_type"] in {
+        "sensitive_file",
+        "private_key",
+    }
+
+   
 
     try:
         findings, warnings = scan_github_repository(
@@ -402,16 +405,62 @@ def verify_finding(finding_id: int, request: Request):
         ],
     )
 
-    if warnings or scan_errors:
+    oversized_file_prefix = "Skipped oversized file: "
+
+    oversized_file_warnings = [
+        warning
+        for warning in warnings
+        if warning.startswith(oversized_file_prefix)
+    ]
+
+    other_warnings = [
+        warning
+        for warning in warnings
+        if not warning.startswith(oversized_file_prefix)
+    ]
+
+    original_file_was_skipped = any(
+        warning.removeprefix(oversized_file_prefix)
+        .replace("\\", "/")
+        .casefold()
+        == original["file"].replace("\\", "/").casefold()
+        for warning in oversized_file_warnings
+    )
+
+    if other_warnings or scan_errors or original_file_was_skipped:
         verification_status = "inconclusive"
         message = "The repository scan was incomplete. The finding remains open."
 
-    elif any(
+    elif original["fingerprint"] and any(
         finding.fingerprint == original["fingerprint"]
         for finding in findings
     ):
         verification_status = "still_detected"
         message = "The original secret is still detected. The finding remains open."
+
+    elif not original["fingerprint"] and original["secret_type"] == "sensitive_file" and any(
+        finding.secret_type == "sensitive_file"
+        and finding.file.casefold() == original["file"].casefold()
+        for finding in findings
+    ):
+        verification_status = "still_detected"
+        message = "The sensitive file is still present. The finding remains open."
+
+    elif not original["fingerprint"] and original["secret_type"] == "private_key" and any(
+        finding.secret_type == "private_key"
+        for finding in findings
+    ):
+        verification_status = "still_detected"
+        message = "Private-key material is still detected in the repository. The finding remains open."
+    elif not original["fingerprint"] and any(
+        finding.secret_type == original["secret_type"]
+        for finding in findings
+    ):
+        verification_status = "still_detected"
+        message = (
+            "A detection of the same secret type remains in the repository. "
+            "The finding remains open."
+        )
 
     else:
         verification_status = "verified"
@@ -456,12 +505,12 @@ def change_finding_status(
     request: Request,
 ):
     github_user_id = get_authenticated_github_user(request)
-
-    if update.status != "open":
+    
+    if update.status not in {"open", "fixed"}:
         raise HTTPException(
             status_code=422,
-            detail="Findings can only be marked fixed through verification.",
-)
+            detail="Status must be 'open' or 'fixed'.",
+        )
 
     updated = storage.update_finding_status(
         finding_id,

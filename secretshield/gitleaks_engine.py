@@ -88,6 +88,15 @@ def _run_gitleaks(command: list[str]) -> list[dict]:
 
     return [record for record in records if isinstance(record, dict)]
 
+# Explicit risk policy for known Gitleaks rules.
+# Unknown rules remain High until deliberately classified.
+GITLEAKS_RULE_RISK = {
+    "generic-api-key": "medium",
+}
+
+
+def _risk_for_rule(rule_id: str) -> str:
+    return GITLEAKS_RULE_RISK.get(rule_id, "high")
 
 def _convert_records(
     records: list[dict],
@@ -127,10 +136,11 @@ def _convert_records(
                 file_name,
                 line,
                 f"gitleaks_{rule_id}",
-                "high",
+                _risk_for_rule(rule_id),
                 secret if secret else "[content hidden]",
                 "Gitleaks detected a potential secret. "
                 "Verify it and revoke it first if exposed.",
+                confidence="medium",
             )
         )
 
