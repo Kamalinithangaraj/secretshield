@@ -37,19 +37,19 @@ SecretShield automatically scans staged changes before every Git commit in repos
 
    ```powershell
    python -m pip install -e .
-   ```
+   ```markdown
 
 2. Navigate to the Git repository you want to protect:
 
    ```powershell
    cd path\to\your\project
-   ```
+   ```markdown
 
 3. Install the pre-commit hook:
 
    ```powershell
    secretshield install-hook
-   ```
+   ```markdown
 
 **During a commit:**
 - Safe commits are allowed.
@@ -152,6 +152,9 @@ Install Gitleaks separately on Windows using Windows Package Manager:
 ```powershell
 winget install -e --id Gitleaks.Gitleaks
 gitleaks version
+```
+
+Gitleaks must be available on the system PATH for the additional scanning engine. SecretShield's built-in detection rules remain available independently.
 
 ## Run the Dashboard Locally
 
@@ -249,4 +252,4 @@ The following components have been implemented and tested:
 - SQLite and PostgreSQL storage support.
 - Live Render deployment with Neon PostgreSQL persistence.
 
-**SecretShield is deployed and has passed its latest complete local test suite with **119 passing tests, 1 skipped test and 3 dependency/framework deprecation warnings**.
+SecretShield is deployed and has passed its latest complete local test suite with **119 passing tests, 1 skipped test and 3 dependency/framework deprecation warnings**.
