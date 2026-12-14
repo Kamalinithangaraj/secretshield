@@ -385,41 +385,85 @@
         try {
             const response = await fetch("/github/repositories");
 
-            if (response.status === 401) {
-                connectionStatus.textContent =
-                    "GitHub not connected. Please connect your account.";
-                return;
-            }
+            let data = {};
 
-            if (!response.ok) {
-                throw new Error("Could not retrieve repositories.");
-            }
-
-            const data = await response.json();
-
-            connectionStatus.textContent =
-                "Connected to GitHub — " + data.count + " authorized repositories.";
-
-            connectButton.textContent = "Connected";
-            connectButton.disabled = true;
-
-            repositorySelect.replaceChildren();
-            repositorySelect.add(new Option("Select a repository", ""));
-
-            data.repositories.forEach(repo => {
-                const option = new Option(repo.full_name, repo.name);
-                option.dataset.fullName = repo.full_name;
-                repositorySelect.add(option);
-            });
-
-        } catch (error) {
-            connectionStatus.textContent = error.message;
+        try {
+            data = await response.json();
+        } catch {
+            // Handle an empty or invalid server response.
         }
+
+        if (response.status === 401) {
+            connectionStatus.textContent =
+                data.detail || "GitHub not connected. Please connect your account.";
+            return;
+        }
+
+        if (!response.ok) {
+            throw new Error(
+                data.detail || "Could not retrieve GitHub repositories."
+            );
+        }
+
+        connectionStatus.textContent =
+            "Connected to GitHub — " + data.count +
+            " authorized repositories.";
+
+        connectButton.textContent = "Connected";
+        connectButton.disabled = true;
+
+        repositorySelect.replaceChildren();
+        repositorySelect.add(new Option("Select a repository", ""));
+
+        const repositories = Array.isArray(data.repositories)
+            ? data.repositories
+            : [];
+
+        if (repositories.length === 0) {
+            connectionStatus.textContent =
+                "GitHub connected, but no repositories are available.";
+
+            scanMessage.textContent =
+                "Install the SecretShield GitHub App on your GitHub account " +
+                "and grant it access to at least one repository. " +
+                "Then refresh this dashboard.";
+
+            return;
+        }
+
+        repositories.forEach(repo => {
+            const option = new Option(repo.full_name, repo.name);
+            option.dataset.fullName = repo.full_name;
+            repositorySelect.add(option);
+        });
+
+        scanMessage.textContent =
+            "Select an authorized repository to begin scanning.";
+
+    } catch (error) {
+        connectionStatus.textContent = error.message;
+        scanMessage.textContent =
+            "Check your GitHub App installation and repository permissions, " +
+            "then refresh the dashboard.";
     }
+}
 
     async function loadFindings() {
         const selectedOption = repositorySelect.selectedOptions[0];
         const repository = selectedOption?.dataset.fullName;
+        document.getElementById("totalFindings").textContent = "0";
+        document.getElementById("openFindings").textContent = "0";
+        document.getElementById("fixedFindings").textContent = "0";
+
+        const tbody = document.getElementById("findingsBody");
+        tbody.replaceChildren();
+
+        const row = tbody.insertRow();
+        const cell = row.insertCell();
+        cell.colSpan = 8;
+        cell.textContent = repository
+            ? "Loading findings..."
+            : "Select a repository to view findings.";
 
         if (!repository) return;
 
@@ -506,7 +550,7 @@
 
                 const actionCell = row.insertCell();
 
-                
+
                 async function performFindingAction(actionType) {
                     try {
                         let response;
@@ -595,7 +639,7 @@
                     loadRemediation(finding.secret_type);
                 });
 
-                
+
                 actionCell.appendChild(remediationButton);
             });
 
@@ -673,24 +717,23 @@
                 { method: "POST" }
             );
 
-            const data = await response.json();
+            let data = {};
 
-            
-            if (!response.ok) {
-                let errorMessage = "Could not retrieve repositories.";
-
-                try {
-                    const errorData = await response.json();
-                    errorMessage = errorData.detail || errorMessage;
-                } catch {
-                    // Keep the default message if the response is not JSON.
-                }
-
-                throw new Error(errorMessage);
+            try {
+                data = await response.json();
+            } catch {
+                // The server did not return valid JSON.
             }
 
-            
-              const warnings = Array.isArray(data.warnings)
+            if (!response.ok) {
+                throw new Error(
+                    data.detail || "The repository scan could not be completed."
+                );
+            }
+
+
+
+            const warnings = Array.isArray(data.warnings)
                   ? data.warnings
                   : [];
 

@@ -461,6 +461,12 @@ def verify_finding(finding_id: int, request: Request):
             "A detection of the same secret type remains in the repository. "
             "The finding remains open."
         )
+    elif not original["fingerprint"] and not fingerprintless_verifiable:
+        verification_status = "manual_review_required"
+        message = (
+            "This finding has no verification fingerprint. "
+            "Please review it manually. The finding remains open."
+        )
 
     else:
         verification_status = "verified"

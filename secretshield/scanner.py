@@ -43,8 +43,8 @@ PRIVATE_KEY_MARKERS = (
     "-----BEGIN " + "ENCRYPTED PRIVATE KEY" + "-----",
 )
 
-# Rules are intentionally readable and conservative. Gitleaks will be added as
-# a second detection layer; these rules provide deterministic local coverage.
+# Rules are intentionally readable and conservative.
+# Gitleaks provides an additional detection layer alongside these rules.
 _END = r'''(?=["']?\s*(?:[,;)}\]#]|$))'''
 
 RULES: list[tuple[str, re.Pattern[str], str]] = [

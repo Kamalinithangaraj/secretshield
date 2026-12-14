@@ -137,7 +137,7 @@ def test_scan_error_never_marks_finding_fixed(
     assert result["verification_status"] == "inconclusive"
 
 
-def test_missing_fingerprint_verifies_when_secret_is_absent(
+def test_missing_fingerprint_requires_manual_review_when_secret_is_absent(
     test_db, monkeypatch
 ):
     finding_id = create_original_finding(fingerprint=None)
@@ -150,9 +150,9 @@ def test_missing_fingerprint_verifies_when_secret_is_absent(
 
     result = api.verify_finding(finding_id, make_request())
 
-    assert result["status"] == "fixed"
-    assert result["verification_status"] == "verified"
-    assert storage.get_findings(101)[0]["status"] == "fixed"
+    assert result["status"] == "open"
+    assert result["verification_status"] == "manual_review_required"
+    assert storage.get_findings(101)[0]["status"] == "open"
 
 
 def test_missing_fingerprint_stays_open_when_same_type_remains(
