@@ -147,7 +147,11 @@ Run a local scan:
 secretshield scan .\examples\fake_project
 ```
 
-Gitleaks must also be installed and available on the system PATH for the additional scanning engine.
+Install Gitleaks separately on Windows using Windows Package Manager:
+
+```powershell
+winget install -e --id Gitleaks.Gitleaks
+gitleaks version
 
 ## Run the Dashboard Locally
 
@@ -214,7 +218,8 @@ Run the complete test suite:
 python -m pytest -q
 ```
 
-**Latest verified local result: 104 passed, 1 skipped.**
+```markdown
+**Latest verified local result: 119 passed, 1 skipped, 3 warnings.**
 
 The test suite covers scanning rules, sensitive-file detection, secret masking, remediation guidance, Git hooks, GitHub integration, dashboard behavior and storage workflows.
 
@@ -244,4 +249,4 @@ The following components have been implemented and tested:
 - SQLite and PostgreSQL storage support.
 - Live Render deployment with Neon PostgreSQL persistence.
 
-SecretShield is deployed and has passed its latest complete local test suite with **104 passing tests and 1 skipped test**.
+**SecretShield is deployed and has passed its latest complete local test suite with **119 passing tests, 1 skipped test and 3 dependency/framework deprecation warnings**.
