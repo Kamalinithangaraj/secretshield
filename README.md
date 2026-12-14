@@ -37,19 +37,19 @@ SecretShield automatically scans staged changes before every Git commit in repos
 
    ```powershell
    python -m pip install -e .
-   ```markdown
+   ```
 
 2. Navigate to the Git repository you want to protect:
 
    ```powershell
    cd path\to\your\project
-   ```markdown
+   ```
 
 3. Install the pre-commit hook:
 
    ```powershell
    secretshield install-hook
-   ```markdown
+   ```
 
 **During a commit:**
 - Safe commits are allowed.
@@ -220,8 +220,6 @@ Run the complete test suite:
 ```powershell
 python -m pytest -q
 ```
-
-```markdown
 **Latest verified local result: 119 passed, 1 skipped, 3 warnings.**
 
 The test suite covers scanning rules, sensitive-file detection, secret masking, remediation guidance, Git hooks, GitHub integration, dashboard behavior and storage workflows.
