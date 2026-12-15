@@ -14,9 +14,42 @@
         }
 
         body {
-            font-family: Arial, sans-serif;
-            background: #f4f6fb;
+            font-family: Inter, Arial, sans-serif;
+            background: #f5f7fb;
             color: #172033;
+            line-height: 1.5;
+        }
+
+        header { box-shadow: 0 2px 12px rgba(15, 23, 42, .12); }
+        main { max-width: 1240px; }
+        .welcome { padding: 8px 0 4px; }
+        .welcome h1 { font-size: 30px; letter-spacing: -.6px; }
+        .panel, .stat-card {
+            box-shadow: 0 5px 18px rgba(15, 23, 42, .045);
+            transition: box-shadow .2s ease, transform .2s ease;
+        }
+        .panel h2 { letter-spacing: -.2px; }
+        .connection-actions { display:flex; flex-wrap:wrap; gap:10px; }
+        .connection-help { margin-top:14px; color:#64748b; font-size:13px; line-height:1.6; }
+        .stat-card { border-top: 3px solid #cbd5e1; }
+        .stat-card:nth-child(2) { border-top-color:#ef4444; }
+        .stat-card:nth-child(3) { border-top-color:#22c55e; }
+        .stat-card strong { display:block; font-size:32px; letter-spacing:-.7px; }
+        button { transition: background .15s ease, transform .15s ease; }
+        button:not(:disabled):hover { transform: translateY(-1px); }
+        .secondary { background:#e8eef7; }
+        .outline { background:#fff; color:#1d4ed8; border:1px solid #bfdbfe; }
+        .outline:hover { background:#eff6ff; }
+        .findings-wrapper { border:1px solid #e2e8f0; border-radius:9px; }
+        th { text-transform:uppercase; letter-spacing:.04em; font-size:11px; }
+        tbody tr:hover { background:#f8fafc; }
+        .message { line-height:1.6; }
+        .connection-info { line-height:1.6; }
+        @media (max-width:650px) {
+            .connection-actions { width:100%; }
+            .connection-actions button { flex:1 1 100%; }
+            .scan-controls button { width:100%; }
+            .welcome h1 { font-size:25px; }
         }
 
         header {
@@ -286,8 +319,16 @@
             <div class="connection-info" id="connectionStatus">
                 Checking GitHub connection...
             </div>
-            <button id="connectButton">Connect GitHub</button>
+            <div class="connection-actions">
+                <button id="connectButton">Connect GitHub</button>
+                <button id="installButton" class="secondary" hidden>Install GitHub App</button>
+                <button id="manageAccessButton" class="outline" hidden>Add Repository Access</button>
+                <button id="refreshRepositoriesButton" class="secondary" hidden>Refresh Repositories</button>
+            </div>
         </div>
+        <p class="connection-help" id="connectionHelp">
+            Connect your GitHub account, then authorize the SecretShield GitHub App to choose which repositories it can scan.
+        </p>
     </section>
 
     <section class="panel">
@@ -376,10 +417,50 @@
     const repositorySelect = document.getElementById("repositorySelect");
     const scanButton = document.getElementById("scanButton");
     const scanMessage = document.getElementById("scanMessage");
+    const installButton = document.getElementById("installButton");
+    const manageAccessButton = document.getElementById("manageAccessButton");
+    const refreshRepositoriesButton = document.getElementById("refreshRepositoriesButton");
+    const connectionHelp = document.getElementById("connectionHelp");
+    const SELECTED_REPOSITORY_KEY = "secretshield.selectedRepository";
+    const SELECTED_FINDING_KEY = "secretshield.selectedFinding";
+
+    function getSavedValue(key) {
+        try {
+            return localStorage.getItem(key);
+        } catch {
+            return null;
+        }
+    }
+
+    function saveValue(key, value) {
+        try {
+            if (value) {
+                localStorage.setItem(key, String(value));
+            } else {
+                localStorage.removeItem(key);
+            }
+        } catch {
+            // The dashboard remains usable if browser storage is unavailable.
+        }
+    }
+
+    function resetRemediationGuidance() {
+        document.getElementById("criticalReminder").textContent =
+            "Select a finding to view its remediation guidance.";
+        document.getElementById("remediationSteps").textContent =
+            "Select View Guidance on a finding to see recommended actions.";
+    }
 
     connectButton.addEventListener("click", () => {
         window.location.href = "/auth/github";
     });
+    installButton.addEventListener("click", () => {
+        window.location.href = "/github/install";
+    });
+    manageAccessButton.addEventListener("click", () => {
+        window.location.href = "/github/installations/manage";
+    });
+    refreshRepositoriesButton.addEventListener("click", loadRepositories);
 
     async function loadRepositories() {
         try {
@@ -396,6 +477,12 @@
         if (response.status === 401) {
             connectionStatus.textContent =
                 data.detail || "GitHub not connected. Please connect your account.";
+            connectButton.hidden = false;
+            connectButton.disabled = false;
+            installButton.hidden = true;
+            manageAccessButton.hidden = true;
+            refreshRepositoriesButton.hidden = true;
+            connectionHelp.textContent = "Connect your GitHub account first. You will then be able to install the SecretShield GitHub App and select repositories.";
             return;
         }
 
@@ -409,8 +496,13 @@
             "Connected to GitHub — " + data.count +
             " authorized repositories.";
 
-        connectButton.textContent = "Connected";
+        connectButton.textContent = "GitHub Connected";
         connectButton.disabled = true;
+        connectButton.hidden = false;
+        installButton.hidden = false;
+        manageAccessButton.hidden = false;
+        refreshRepositoriesButton.hidden = false;
+        connectionHelp.textContent = "SecretShield can only scan repositories granted to its GitHub App. Use Add Repository Access to change the selection in GitHub, then refresh the list.";
 
         repositorySelect.replaceChildren();
         repositorySelect.add(new Option("Select a repository", ""));
@@ -421,13 +513,11 @@
 
         if (repositories.length === 0) {
             connectionStatus.textContent =
-                "GitHub connected, but no repositories are available.";
-
+                "GitHub account connected — no authorized repositories found.";
             scanMessage.textContent =
-                "Install the SecretShield GitHub App on your GitHub account " +
-                "and grant it access to at least one repository. " +
-                "Then refresh this dashboard.";
-
+                "Install the SecretShield GitHub App or grant it access to repositories, then refresh this list.";
+            installButton.hidden = false;
+            manageAccessButton.hidden = true;
             return;
         }
 
@@ -437,14 +527,37 @@
             repositorySelect.add(option);
         });
 
-        scanMessage.textContent =
-            "Select an authorized repository to begin scanning.";
+        // Restore the previously selected repository after a page refresh.
+        const savedRepository = getSavedValue(SELECTED_REPOSITORY_KEY);
+        const savedOption = Array.from(repositorySelect.options).find(
+            option => option.dataset.fullName === savedRepository
+        );
+
+        if (savedOption) {
+            savedOption.selected = true;
+        } else if (repositories.length > 0) {
+            // On the first visit, show the first authorized repository.
+            repositorySelect.selectedIndex = 1;
+        }
+
+        const selectedFullName =
+            repositorySelect.selectedOptions[0]?.dataset.fullName;
+        saveValue(SELECTED_REPOSITORY_KEY, selectedFullName);
+
+        scanMessage.textContent = selectedFullName
+            ? "Showing saved findings for " + selectedFullName + "."
+            : "Select an authorized repository to begin scanning.";
+
+        await loadFindings();
 
     } catch (error) {
         connectionStatus.textContent = error.message;
         scanMessage.textContent =
-            "Check your GitHub App installation and repository permissions, " +
-            "then refresh the dashboard.";
+            "If the GitHub App is not installed, install it first. Otherwise check its repository permissions and refresh.";
+        installButton.hidden = false;
+        manageAccessButton.hidden = true;
+        refreshRepositoriesButton.hidden = false;
+        connectionHelp.textContent = "GitHub account authorization and GitHub App installation are separate steps. Complete the installation, then refresh repositories.";
     }
 }
 
@@ -465,7 +578,13 @@
             ? "Loading findings..."
             : "Select a repository to view findings.";
 
-        if (!repository) return;
+        if (!repository) {
+            saveValue(SELECTED_FINDING_KEY, null);
+            resetRemediationGuidance();
+            return;
+        }
+
+        saveValue(SELECTED_REPOSITORY_KEY, repository);
 
         try {
             const response = await fetch(
@@ -496,7 +615,21 @@
                 const cell = row.insertCell();
                 cell.colSpan = 8;
                 cell.textContent = "No findings detected.";
+                saveValue(SELECTED_FINDING_KEY, null);
+                resetRemediationGuidance();
                 return;
+            }
+
+            const savedFindingId = getSavedValue(SELECTED_FINDING_KEY);
+            const savedFinding = findings.find(
+                finding => String(finding.id) === savedFindingId
+            );
+
+            if (savedFinding) {
+                await loadRemediation(savedFinding.secret_type);
+            } else {
+                saveValue(SELECTED_FINDING_KEY, null);
+                resetRemediationGuidance();
             }
 
             findings.forEach(finding => {
@@ -636,6 +769,7 @@
                 remediationButton.style.background = "#475569";
 
                 remediationButton.addEventListener("click", () => {
+                    saveValue(SELECTED_FINDING_KEY, finding.id);
                     loadRemediation(finding.secret_type);
                 });
 
@@ -774,7 +908,16 @@
         }
     });
 
-    repositorySelect.addEventListener("change", loadFindings);
+    repositorySelect.addEventListener("change", () => {
+        const selectedOption = repositorySelect.selectedOptions[0];
+        saveValue(
+            SELECTED_REPOSITORY_KEY,
+            selectedOption?.dataset.fullName
+        );
+        saveValue(SELECTED_FINDING_KEY, null);
+        resetRemediationGuidance();
+        loadFindings();
+    });
 
     loadRepositories();
 </script>

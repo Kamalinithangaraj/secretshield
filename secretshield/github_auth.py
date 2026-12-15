@@ -13,6 +13,18 @@ from dotenv import load_dotenv
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(PROJECT_ROOT / ".env")
 
+GITHUB_API = "https://api.github.com"
+GITHUB_HEADERS_VERSION = "2022-11-28"
+
+
+def _app_headers() -> dict:
+    """Return authentication headers for GitHub App API requests."""
+    return {
+        "Authorization": f"Bearer {generate_app_jwt()}",
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": GITHUB_HEADERS_VERSION,
+    }
+
 
 def generate_app_jwt() -> str:
     """Generate a short-lived JWT for GitHub App authentication."""
@@ -41,45 +53,57 @@ def generate_app_jwt() -> str:
     return jwt.encode(payload, private_key, algorithm="RS256")
 
 
-def verify_app_authentication() -> dict:
-    """Verify the GitHub App credentials without exposing the JWT."""
-
-    app_jwt = generate_app_jwt()
+def get_app_details() -> dict:
+    """Retrieve public details about the configured GitHub App."""
 
     response = httpx.get(
-        "https://api.github.com/app",
-        headers={
-            "Authorization": f"Bearer {app_jwt}",
-            "Accept": "application/vnd.github+json",
-            "X-GitHub-Api-Version": "2022-11-28",
-        },
+        f"{GITHUB_API}/app",
+        headers=_app_headers(),
         timeout=15.0,
     )
 
     if response.status_code != 200:
         raise RuntimeError(
-            f"GitHub App authentication failed (HTTP {response.status_code})."
+            f"Could not retrieve GitHub App details "
+            f"(HTTP {response.status_code})."
         )
 
-    app_data = response.json()
+    return response.json()
+
+
+def verify_app_authentication() -> dict:
+    """Verify GitHub App credentials without exposing the JWT."""
+
+    app_data = get_app_details()
 
     return {
         "authenticated": True,
         "app_name": app_data.get("name"),
         "app_id": app_data.get("id"),
     }
-def get_installation_for_account(account_login: str) -> dict:
-    """Find this GitHub App's installation on a specific account."""
 
-    app_jwt = generate_app_jwt()
+
+def get_app_installation_url() -> str:
+    """Build the GitHub page used to install this app."""
+
+    app_data = get_app_details()
+    slug = app_data.get("slug")
+
+    if not isinstance(slug, str) or not slug:
+        raise RuntimeError("GitHub did not return the SecretShield App slug.")
+
+    return f"https://github.com/apps/{slug}/installations/new"
+
+
+def get_installation_for_account(
+    account_login: str,
+    account_id: int | None = None,
+) -> dict:
+    """Find this GitHub App's installation on the authenticated account."""
 
     response = httpx.get(
-        "https://api.github.com/app/installations",
-        headers={
-            "Authorization": f"Bearer {app_jwt}",
-            "Accept": "application/vnd.github+json",
-            "X-GitHub-Api-Version": "2022-11-28",
-        },
+        f"{GITHUB_API}/app/installations",
+        headers=_app_headers(),
         params={"per_page": 100},
         timeout=15.0,
     )
@@ -93,14 +117,36 @@ def get_installation_for_account(account_login: str) -> dict:
     for installation in response.json():
         account = installation.get("account") or {}
 
-        if account.get("login", "").lower() == account_login.lower():
+        login_matches = (
+            account.get("login", "").casefold()
+            == account_login.casefold()
+        )
+
+        id_matches = (
+            account_id is None
+            or account.get("id") == account_id
+        )
+
+        if login_matches and id_matches:
             return {
                 "installation_id": installation["id"],
                 "account_login": account.get("login"),
+                "account_id": account.get("id"),
+                "target_type": installation.get("target_type"),
             }
 
     raise RuntimeError(
-        f"No SecretShield installation found for {account_login}."
+        f"No SecretShield installation found for {account_login}. "
+        "Please install the SecretShield GitHub App and grant repository access."
+    )
+
+
+def get_installation_settings_url(installation_id: int) -> str:
+    """Build the GitHub settings page for an existing installation."""
+
+    return (
+        "https://github.com/settings/installations/"
+        f"{installation_id}"
     )
 
 
@@ -108,9 +154,7 @@ def create_installation_access_token(
     installation_id: int,
     repository_names: list[str] | None = None,
 ) -> str:
-    """Create a short-lived installation token."""
-
-    app_jwt = generate_app_jwt()
+    """Create a short-lived installation access token."""
 
     payload = {}
 
@@ -118,13 +162,9 @@ def create_installation_access_token(
         payload["repositories"] = repository_names
 
     response = httpx.post(
-        f"https://api.github.com/app/installations/"
+        f"{GITHUB_API}/app/installations/"
         f"{installation_id}/access_tokens",
-        headers={
-            "Authorization": f"Bearer {app_jwt}",
-            "Accept": "application/vnd.github+json",
-            "X-GitHub-Api-Version": "2022-11-28",
-        },
+        headers=_app_headers(),
         json=payload,
         timeout=15.0,
     )
@@ -138,7 +178,7 @@ def create_installation_access_token(
     token = response.json().get("token")
 
     if not token:
-        raise RuntimeError("GitHub did not return an installation token.")
+        raise RuntimeError("GitHub did not return an installation access token.")
 
     return token
 
@@ -147,11 +187,11 @@ def list_installation_repositories(access_token: str) -> list[dict]:
     """List repositories accessible to an installation token."""
 
     response = httpx.get(
-        "https://api.github.com/installation/repositories",
+        f"{GITHUB_API}/installation/repositories",
         headers={
             "Authorization": f"Bearer {access_token}",
             "Accept": "application/vnd.github+json",
-            "X-GitHub-Api-Version": "2022-11-28",
+            "X-GitHub-Api-Version": GITHUB_HEADERS_VERSION,
         },
         params={"per_page": 100},
         timeout=15.0,

@@ -20,6 +20,8 @@ from .github_auth import (
     get_installation_for_account,
     create_installation_access_token,
     list_installation_repositories,
+    get_app_installation_url,
+    get_installation_settings_url,
 )
 
 
@@ -204,6 +206,48 @@ def github_callback(
     request.session["github_username"] = github_username
 
     return RedirectResponse(url="/", status_code=303)
+
+
+@app.get("/github/install")
+def install_github_app(request: Request):
+    """Redirect an authenticated user to install the SecretShield GitHub App."""
+
+    get_authenticated_github_user(request)
+
+    try:
+        installation_url = get_app_installation_url()
+    except RuntimeError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from None
+
+    return RedirectResponse(installation_url)
+
+
+@app.get("/github/installations/manage")
+def manage_github_installation(request: Request):
+    """Open GitHub settings for the authenticated user's installation."""
+
+    github_user_id = get_authenticated_github_user(request)
+    github_username = request.session.get("github_username")
+
+    if not isinstance(github_username, str) or not github_username:
+        raise HTTPException(
+            status_code=401,
+            detail="Please reconnect your GitHub account.",
+        )
+
+    try:
+        installation = get_installation_for_account(
+            github_username,
+            account_id=github_user_id,
+        )
+        settings_url = get_installation_settings_url(
+            installation["installation_id"]
+        )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+
+    return RedirectResponse(settings_url)
+
 
 @app.get("/github/repositories")
 def list_github_repositories(request: Request):
